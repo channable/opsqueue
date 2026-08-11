@@ -2018,6 +2018,7 @@ version = "0.46.0"
 dependencies = [
  "anyhow",
  "arc-swap",
+ "async-trait",
  "axum",
  "axum-prometheus",
  "backon",
@@ -2056,6 +2057,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
+ "tower",
  "tower-http 0.7.0",
  "tracing",
  "tracing-opentelemetry",
@@ -3091,9 +3093,9 @@ dependencies = [
 
 [[package]]
 name = "sqlformat"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0705994df478b895f05b8e290e0d46e53187b26f8d889d37b2a0881234922d94"
+checksum = "5856ab52ce72f4523c27d449f42e5f17946c4690c1526293d34f6240f8758ef2"
 dependencies = [
  "unicode_categories",
  "winnow",
@@ -4236,9 +4238,9 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winnow"
-version = "0.7.15"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
@@ -4279,6 +4281,7 @@ dependencies = [
  "opentelemetry_sdk",
  "rand 0.10.2",
  "rand 0.9.5",
+ "regex",
  "regex-automata",
  "regex-syntax",
  "reqwest",
