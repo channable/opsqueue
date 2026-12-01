@@ -936,7 +936,7 @@ pub mod test {
     pub async fn test_complete_chunk_raw_updates_submissions_chunk_total(db: sqlx::SqlitePool) {
         let db = WriterPool::new(db);
         let mut conn = db.writer_conn().await.unwrap();
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
         let submission_id = crate::common::submission::db::insert_submission_from_chunks(
             None,
             vec![Some("first".into())],
@@ -945,7 +945,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert,
+            notify_on_available,
         )
         .await
         .unwrap();
@@ -995,8 +995,8 @@ pub mod test {
             submission_id: chunks[0].submission_id,
             chunk_index: chunks[0].chunk_index,
         };
-        let notify_on_insert = Arc::new(Notify::new());
-        insert_submission(submission.clone(), chunks, &mut conn, notify_on_insert)
+        let notify_on_available = Arc::new(Notify::new());
+        insert_submission(submission.clone(), chunks, &mut conn, notify_on_available)
             .await
             .expect("insertion failed");
 
@@ -1053,8 +1053,8 @@ pub mod test {
             submission_id: chunks[0].submission_id,
             chunk_index: chunks[0].chunk_index,
         };
-        let notify_on_insert = Arc::new(Notify::new());
-        insert_submission(submission.clone(), chunks, &mut conn, notify_on_insert)
+        let notify_on_available = Arc::new(Notify::new());
+        insert_submission(submission.clone(), chunks, &mut conn, notify_on_available)
             .await
             .expect("insertion failed");
 

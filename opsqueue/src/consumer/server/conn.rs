@@ -46,7 +46,7 @@ pub struct ConsumerConn {
     consumer_state: ConsumerState,
     cancellation_token: CancellationToken,
     ws_stream: WebSocket,
-    notify_on_insert: Arc<Notify>,
+    notify_on_available: Arc<Notify>,
     heartbeat_interval: tokio::time::Interval,
     heartbeats_missed: usize,
     max_missable_heartbeats: usize,
@@ -67,7 +67,7 @@ impl ConsumerConn {
         let (tx2, rx2) = tokio::sync::mpsc::unbounded_channel();
         let consumer_state = ConsumerState::new(server_state);
         let cancellation_token = server_state.cancellation_token.clone();
-        let notify_on_insert = server_state.notify_on_insert.clone();
+        let notify_on_available = server_state.notify_on_available.clone();
 
         // Environment variable determines whether to assign color names for new connection IDs.
         // If set, colors are used for the first 24 connections.
@@ -83,7 +83,7 @@ impl ConsumerConn {
             id,
             consumer_state,
             ws_stream,
-            notify_on_insert,
+            notify_on_available,
             heartbeat_interval,
             heartbeats_missed,
             max_missable_heartbeats: server_state.config.max_missable_heartbeats,
@@ -234,7 +234,7 @@ impl ConsumerConn {
                             "No work to do for {} / {max} / {strategy:?}, retrying later",
                             msg.nonce
                         );
-                        let notifier = self.notify_on_insert.clone();
+                        let notifier = self.notify_on_available.clone();
                         let tx2 = self.tx2.clone();
                         tokio::spawn(async move {
                             notifier.notified().await;

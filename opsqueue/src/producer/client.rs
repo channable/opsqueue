@@ -476,7 +476,7 @@ mod tests {
 
         let pool = WriterPool::new(pool);
         let mut conn = pool.writer_conn().await.unwrap();
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
         submission::db::insert_submission_from_chunks(
             None,
             vec![None, None, None],
@@ -485,7 +485,7 @@ mod tests {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert,
+            notify_on_available,
         )
         .await
         .expect("Insertion failed");

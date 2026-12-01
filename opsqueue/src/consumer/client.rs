@@ -612,7 +612,7 @@ mod tests {
             }),
         ];
 
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
 
         // Run the test for each strategy and expected chunk ordering pair.
         for (strategy, order_chunks) in cases {
@@ -624,7 +624,7 @@ mod tests {
                 ChunkSize::default(),
                 InitialSubmissionStatus::default(),
                 &mut conn,
-                notify_on_insert.clone(),
+                notify_on_available.clone(),
             )
             .await
             .unwrap();

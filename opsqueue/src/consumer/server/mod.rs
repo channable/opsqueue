@@ -36,11 +36,11 @@ pub async fn serve_for_tests(
     cancellation_token: CancellationToken,
     reservation_expiration: Duration,
 ) {
-    let notify_on_insert = Arc::new(Notify::new());
+    let notify_on_available = Arc::new(Notify::new());
     let config = Box::leak(Box::default());
     let state = ServerState::new(
         pool,
-        notify_on_insert,
+        notify_on_available,
         cancellation_token.clone(),
         reservation_expiration,
         config,
@@ -64,7 +64,7 @@ pub struct ServerState {
     dispatcher: Dispatcher,
     completer: Option<Completer>,
     completer_tx: tokio::sync::mpsc::Sender<CompleterMessage>,
-    notify_on_insert: Arc<Notify>,
+    notify_on_available: Arc<Notify>,
     cancellation_token: CancellationToken,
     config: &'static Config,
 }
@@ -72,7 +72,7 @@ pub struct ServerState {
 impl ServerState {
     pub fn new(
         pool: DBPools,
-        notify_on_insert: Arc<Notify>,
+        notify_on_available: Arc<Notify>,
         cancellation_token: CancellationToken,
         reservation_expiration: Duration,
         config: &'static Config,
@@ -84,7 +84,7 @@ impl ServerState {
             pool,
             completer: Some(completer),
             completer_tx,
-            notify_on_insert,
+            notify_on_available,
             cancellation_token,
             dispatcher,
             config,

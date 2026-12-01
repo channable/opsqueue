@@ -25,19 +25,19 @@ pub async fn serve_for_tests(database_pool: DBPools, server_addr: Box<str>) {
 #[derive(Debug, Clone)]
 pub struct ServerState {
     pool: DBPools,
-    notify_on_insert: Arc<Notify>,
+    notify_on_available: Arc<Notify>,
     max_submissions: MaxSubmissions,
 }
 
 impl ServerState {
     pub fn new(
         pool: DBPools,
-        notify_on_insert: Arc<Notify>,
+        notify_on_available: Arc<Notify>,
         max_submissions: MaxSubmissions,
     ) -> Self {
         ServerState {
             pool,
-            notify_on_insert,
+            notify_on_available,
             max_submissions,
         }
     }
@@ -157,7 +157,7 @@ async fn unpause_submission(
     match submission::db::unpause_submission(
         submission_id,
         &mut conn,
-        state.notify_on_insert.clone(),
+        state.notify_on_available.clone(),
     )
     .await
     {
@@ -230,7 +230,7 @@ async fn insert_submission(
         request.chunk_size.unwrap_or_default(),
         request.initial_status.clone(),
         &mut conn,
-        state.notify_on_insert.clone(),
+        state.notify_on_available.clone(),
     )
     .await?;
 

@@ -1570,7 +1570,7 @@ pub mod test {
 
         let mut conn = db_pools.writer_conn().await.unwrap();
         let input_chunks: Vec<_> = (0..10_000).map(|x| Some(format!("{x}").into())).collect();
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
         crate::common::submission::db::insert_submission_from_chunks(
             None,
             input_chunks.clone(),
@@ -1579,7 +1579,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert,
+            notify_on_available,
         )
         .await
         .unwrap();

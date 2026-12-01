@@ -98,11 +98,12 @@ pub fn build_router(
     app_healthy_flag: Arc<AtomicBool>,
     prometheus_config: crate::prometheus::PrometheusConfig,
 ) -> Router<()> {
-    let notify_on_insert = Arc::new(Notify::new());
+    // Used to wake consumers when new work is available to be picked up.
+    let notify_on_available = Arc::new(Notify::new());
 
     let consumer_routes = crate::consumer::server::ServerState::new(
         pool.clone(),
-        notify_on_insert.clone(),
+        notify_on_available.clone(),
         cancellation_token.clone(),
         reservation_expiration,
         config,
@@ -111,7 +112,7 @@ pub fn build_router(
     .build_router();
     let producer_routes = crate::producer::server::ServerState::new(
         pool,
-        notify_on_insert,
+        notify_on_available,
         config.max_submissions_returned,
     )
     .build_router();

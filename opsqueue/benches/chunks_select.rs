@@ -188,7 +188,7 @@ async fn seed_or_extend(
                 i64::try_from(metadata_value).unwrap(),
             );
             let chunks = vec![Some(b"x".to_vec()); usize::try_from(chunks_per_submission).unwrap()];
-            let notify_on_insert = Arc::new(Notify::new());
+            let notify_on_available = Arc::new(Notify::new());
             insert_submission_from_chunks(
                 None,
                 chunks,
@@ -197,7 +197,7 @@ async fn seed_or_extend(
                 ChunkSize::default(),
                 InitialSubmissionStatus::default(),
                 &mut conn,
-                notify_on_insert,
+                notify_on_available,
             )
             .await
             .unwrap();

@@ -435,7 +435,7 @@ pub mod db {
         submission: Submission,
         chunks: Vec<Chunk>,
         mut conn: impl WriterConnection,
-        notify_on_insert: Arc<Notify>,
+        notify_on_available: Arc<Notify>,
     ) -> Result<(), DatabaseError> {
         use futures::FutureExt as _;
 
@@ -466,7 +466,7 @@ pub mod db {
                     } else {
                     tx.on_commit(move || {
                             // Notify waiting consumers, if the submission has chunks.
-                            notify_on_insert.notify_waiters();
+                            notify_on_available.notify_waiters();
                         });
                     }
 
@@ -548,7 +548,7 @@ pub mod db {
     pub async fn unpause_submission(
         id: SubmissionId,
         mut conn: impl WriterConnection,
-        notify_on_insert: Arc<Notify>,
+        notify_on_available: Arc<Notify>,
     ) -> Result<(), E<DatabaseError, SubmissionNotFound>> {
         conn.transaction(move |mut tx| {
             Box::pin(async move {
@@ -559,7 +559,7 @@ pub mod db {
                 let completed = maybe_complete_submission(id, &mut tx).await?;
 
                 if !completed {
-                    tx.on_commit(move || notify_on_insert.notify_waiters());
+                    tx.on_commit(move || notify_on_available.notify_waiters());
                 }
 
                 Ok(())
@@ -614,7 +614,7 @@ pub mod db {
     ///
     /// Returns an error if insertion or follow-up completion updates fail.
     #[allow(clippy::too_many_arguments)]
-    #[tracing::instrument(skip(metadata, chunks_contents, conn, notify_on_insert))]
+    #[tracing::instrument(skip(metadata, chunks_contents, conn, notify_on_available))]
     pub async fn insert_submission_from_chunks(
         prefix: Option<String>,
         chunks_contents: Vec<chunk::Content>,
@@ -623,7 +623,7 @@ pub mod db {
         chunk_size: ChunkSize,
         initial_status: InitialSubmissionStatus,
         mut conn: impl WriterConnection,
-        notify_on_insert: Arc<Notify>,
+        notify_on_available: Arc<Notify>,
     ) -> Result<SubmissionId, DatabaseError> {
         let submission_id = SubmissionId::new();
         let len = chunks_contents.len().try_into().expect("Vector length larger than u63 range. Unlikely because of RAM constraints but theoretically possible");
@@ -652,7 +652,7 @@ pub mod db {
                 insert_paused_submission(submission, chunks, &mut conn).await?;
             }
             InitialSubmissionStatus::InProgress => {
-                insert_submission(submission, chunks, &mut conn, notify_on_insert).await?;
+                insert_submission(submission, chunks, &mut conn, notify_on_available).await?;
             }
         }
 
@@ -1790,18 +1790,18 @@ pub mod test {
         )
         .unwrap();
 
-        let notify_on_insert = Arc::new(Notify::new());
-        let notified = notify_on_insert.notified();
+        let notify_on_available = Arc::new(Notify::new());
+        let notified = notify_on_available.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
 
-        insert_submission(submission, chunks, &mut conn, notify_on_insert.clone())
+        insert_submission(submission, chunks, &mut conn, notify_on_available.clone())
             .await
             .expect("insertion failed");
 
         assert!(
             notified.now_or_never().is_some(),
-            "notify_on_insert should have been notified"
+            "notify_on_available should have been notified"
         );
 
         assert_eq!(count_submissions(&mut conn).await.unwrap(), 1);
@@ -1818,18 +1818,18 @@ pub mod test {
         let (submission, chunks) =
             Submission::from_vec(vec![], None, ChunkSize::default()).unwrap();
 
-        let notify_on_insert = Arc::new(Notify::new());
-        let notified = notify_on_insert.notified();
+        let notify_on_available = Arc::new(Notify::new());
+        let notified = notify_on_available.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
 
-        insert_submission(submission, chunks, &mut conn, notify_on_insert.clone())
+        insert_submission(submission, chunks, &mut conn, notify_on_available.clone())
             .await
             .expect("insertion failed");
 
         assert!(
             notified.now_or_never().is_none(),
-            "notify_on_insert was unexpectedly notified"
+            "notify_on_available was unexpectedly notified"
         );
 
         assert_eq!(count_submissions(&mut conn).await.unwrap(), 0);
@@ -1848,8 +1848,8 @@ pub mod test {
         )
         .unwrap();
 
-        let notify_on_insert = Arc::new(Notify::new());
-        insert_submission(submission.clone(), chunks, &mut conn, notify_on_insert)
+        let notify_on_available = Arc::new(Notify::new());
+        insert_submission(submission.clone(), chunks, &mut conn, notify_on_available)
             .await
             .expect("insertion failed");
 
@@ -1871,7 +1871,7 @@ pub mod test {
         let db = WriterPool::new(db);
         let mut conn = db.writer_conn().await.unwrap();
         let chunks = vec![Some("foo".into()), Some("bar".into()), Some("baz".into())];
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
 
         let submission_id = insert_submission_from_chunks(
             None,
@@ -1881,7 +1881,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert,
+            notify_on_available,
         )
         .await
         .expect("insertion failed");
@@ -1902,8 +1902,8 @@ pub mod test {
             ChunkSize::default(),
         )
         .unwrap();
-        let notify_on_insert = Arc::new(Notify::new());
-        insert_submission(submission.clone(), chunks, &mut conn, notify_on_insert)
+        let notify_on_available = Arc::new(Notify::new());
+        insert_submission(submission.clone(), chunks, &mut conn, notify_on_available)
             .await
             .expect("insertion failed");
 
@@ -1928,8 +1928,8 @@ pub mod test {
             ChunkSize::default(),
         )
         .unwrap();
-        let notify_on_insert = Arc::new(Notify::new());
-        insert_submission(submission.clone(), chunks, &mut conn, notify_on_insert)
+        let notify_on_available = Arc::new(Notify::new());
+        insert_submission(submission.clone(), chunks, &mut conn, notify_on_available)
             .await
             .expect("insertion failed");
 
@@ -1951,7 +1951,7 @@ pub mod test {
         let db = WriterPool::new(db);
         let mut conn = db.writer_conn().await.unwrap();
 
-        let notify_on_insert = Arc::new(Notify::new());
+        let notify_on_available = Arc::new(Notify::new());
 
         let chunks_contents = vec![Some("foo".into()), Some("bar".into()), Some("baz".into())];
         let old_one = insert_submission_from_chunks(
@@ -1962,7 +1962,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -1974,7 +1974,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -1986,7 +1986,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -1998,7 +1998,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -2032,7 +2032,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -2044,7 +2044,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -2056,7 +2056,7 @@ pub mod test {
             ChunkSize::default(),
             InitialSubmissionStatus::default(),
             &mut conn,
-            notify_on_insert.clone(),
+            notify_on_available.clone(),
         )
         .await
         .unwrap();
@@ -2221,18 +2221,18 @@ pub mod test {
         assert_eq!(count_chunks(&mut conn).await.unwrap(), 0);
         assert_eq!(count_chunks_paused(&mut conn).await.unwrap(), 3);
 
-        let notify_on_insert = Arc::new(Notify::new());
-        let notified = notify_on_insert.notified();
+        let notify_on_available = Arc::new(Notify::new());
+        let notified = notify_on_available.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
 
-        unpause_submission(submission.id, &mut conn, notify_on_insert.clone())
+        unpause_submission(submission.id, &mut conn, notify_on_available.clone())
             .await
             .unwrap();
 
         assert!(
             notified.now_or_never().is_some(),
-            "notify_on_insert should have been notified"
+            "notify_on_available should have been notified"
         );
 
         assert_eq!(count_submissions(&mut conn).await.unwrap(), 1);
@@ -2257,18 +2257,18 @@ pub mod test {
         assert_eq!(count_chunks(&mut conn).await.unwrap(), 0);
         assert_eq!(count_chunks_paused(&mut conn).await.unwrap(), 0);
 
-        let notify_on_insert = Arc::new(Notify::new());
-        let notified = notify_on_insert.notified();
+        let notify_on_available = Arc::new(Notify::new());
+        let notified = notify_on_available.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
 
-        unpause_submission(submission.id, &mut conn, notify_on_insert.clone())
+        unpause_submission(submission.id, &mut conn, notify_on_available.clone())
             .await
             .unwrap();
 
         assert!(
             notified.now_or_never().is_none(),
-            "notify_on_insert was unexpectedly notified"
+            "notify_on_available was unexpectedly notified"
         );
 
         assert_eq!(count_submissions(&mut conn).await.unwrap(), 0);
