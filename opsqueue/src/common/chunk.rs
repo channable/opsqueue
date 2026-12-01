@@ -457,7 +457,7 @@ pub mod db {
     ///
     /// # Errors
     ///
-    /// Returns an error if any database statement in the savepoint fails.
+    /// Returns an error if any database statement fails.
     #[tracing::instrument(skip(conn))]
     pub async fn move_chunk_to_failed_chunks(
         chunk_id: ChunkId,
