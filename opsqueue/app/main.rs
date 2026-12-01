@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+use tracing::Level;
 use tracing::level_filters::LevelFilter;
 
 fn main() {
@@ -133,14 +134,12 @@ pub async fn async_main() {
 /// are expected to be set as environment variables
 /// (and if unset, Sentry support is turned off)
 fn init_sentry() -> sentry::ClientInitGuard {
-    let options = sentry::ClientOptions {
-        // We want to send traces to whatever is configured for OpenTelemetry, *not* sentry:
-        traces_sample_rate: 0.0,
-        send_default_pii: true,
-        release: sentry::release_name!(),
-        in_app_include: vec!["opsqueue::"],
-        ..Default::default()
-    };
+    // Keep Sentry trace sampling disabled; traces go to OpenTelemetry.
+    let options = sentry::ClientOptions::new()
+        .traces_sample_rate(0.0)
+        .send_default_pii(true)
+        .maybe_release(sentry::release_name!())
+        .in_app_include(["opsqueue::"]);
     sentry::init(options)
 }
 
@@ -157,6 +156,7 @@ impl Drop for OtelGuard {
 
 #[must_use]
 fn setup_tracing() -> OtelGuard {
+    use tracing_subscriber::filter::filter_fn;
     use tracing_subscriber::prelude::*;
 
     // By default log at INFO level (which includes the less verbose WARN and ERROR levels).
@@ -182,9 +182,13 @@ fn setup_tracing() -> OtelGuard {
                 .with_target(true),
         )
         .with(tracing_opentelemetry::OpenTelemetryLayer::new(tracer))
-        // While we don´t forward traces to Sentry, we do want info and above spans to show up as breadcrumbs
-        // and error spans to show up as errors
-        .with(sentry_tracing::layer())
+        .with(sentry_tracing::SpanLayer::new().with_filter(LevelFilter::INFO))
+        .with(
+            sentry_tracing::BreadcrumbLayer::new().with_filter(filter_fn(|metadata| {
+                matches!(*metadata.level(), Level::WARN | Level::INFO)
+            })),
+        )
+        .with(sentry_tracing::ErrorLayer::new().with_filter(LevelFilter::ERROR))
         .init();
 
     OtelGuard { provider }
