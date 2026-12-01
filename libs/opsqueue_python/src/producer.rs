@@ -531,6 +531,7 @@ impl ProducerClient {
         self.runtime.block_on(run_unless_interrupted(future))
     }
 
+    #[allow(clippy::result_large_err)]
     async fn stream_completed_submission_chunks(
         &self,
         submission_id: SubmissionId,
@@ -563,6 +564,7 @@ impl ProducerClient {
         }
     }
 
+    #[allow(clippy::result_large_err)]
     async fn maybe_stream_completed_submission(
         &self,
         id: SubmissionId,

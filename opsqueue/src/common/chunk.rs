@@ -71,7 +71,7 @@ impl sqlx::Decode<'_, sqlx::Sqlite> for ChunkSize {
         value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'_>,
     ) -> Result<Self, sqlx::error::BoxDynError> {
         let inner = <Option<i64> as sqlx::Decode<'_, sqlx::Sqlite>>::decode(value)?;
-        Ok(inner.map(ChunkSize).unwrap_or_default())
+        Ok(inner.map_or_default(ChunkSize))
     }
 }
 

@@ -54,3 +54,7 @@ pub fn version_info() -> String {
 /// <https://kobzol.github.io/rust/2026/06/21/optimizing-sqlx-test-rebuild-time.html>
 #[cfg(all(test, feature = "server-logic"))]
 const MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
+
+// These are dependencies that are used for their crate resolver side-effects only.
+use idna_adapter as _;
+use workspace_hack as _;

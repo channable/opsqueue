@@ -22,6 +22,7 @@ crossbeam-utils = { version = "0.8" }
 either = { version = "1", features = ["serde", "use_std"] }
 event-listener = { version = "5" }
 fastrand = { version = "2" }
+futures = { version = "0.3" }
 futures-channel = { version = "0.3", features = ["sink"] }
 futures-io = { version = "0.3" }
 futures-sink = { version = "0.3" }
@@ -100,5 +101,12 @@ libc = { version = "0.2", features = ["extra_traits"] }
 
 ### END HAKARI SECTION
 
-[lints]
-workspace = true
+# Lint configuration for Cargo cannot override the workspace defaults... Keep these in sync.
+[lints.cargo]
+pedantic =  { level = "warn", priority = -1 }
+non_kebab_case_bins = "warn"
+non_kebab_case_features = "warn"
+non_kebab_case_packages = "allow"  # Allow packages that are not in kebab-case, e.g., workspace-hack
+non_snake_case_packages = "allow"  # Allow packages that are not in snake_case, e.g., opsqueue_python
+# Allow unused dependencies in this workspace
+unused_dependencies = "allow"

@@ -147,6 +147,7 @@ impl Client {
     ///
     /// Returns an error if the submission was not found, was not cancellable,
     /// or if the underlying HTTP/serialization layer fails.
+    #[allow(clippy::result_large_err)]
     pub async fn cancel_submission(
         &self,
         submission_id: SubmissionId,

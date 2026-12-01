@@ -19,6 +19,7 @@ required-features = ["server-logic"]
 # Datatypes and concurrency:
 itertools.workspace = true
 arc-swap = { workspace = true, optional = true }
+dashmap = { workspace = true, optional = true }
 moka = { workspace = true, optional = true }
 chrono.workspace = true
 futures.workspace = true
@@ -52,25 +53,24 @@ sentry-tracing = { workspace = true, optional = true }
 # Exporting traces to Opentelemetry:
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
-opentelemetry-resource-detectors.workspace = true
+opentelemetry-resource-detectors = { workspace = true, optional = true }
 opentelemetry-http.workspace = true
 opentelemetry-otlp = { workspace = true, optional = true }
 tracing-opentelemetry.workspace = true
 opentelemetry-semantic-conventions = { workspace = true, optional = true }
-moro-local.workspace = true
+moro-local = { workspace = true, optional = true }
 thiserror.workspace = true
 either.workspace = true
 backon.workspace = true
 rand.workspace = true
 rustc-hash.workspace = true
 axum-prometheus = { workspace = true, optional = true }
+idna_adapter.workspace = true
 
 # Configuration:
-clap.workspace = true
+clap = { workspace = true, optional = true }
 humantime.workspace = true
 
-dashmap.workspace = true
-sqlformat.workspace = true
 workspace-hack.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -80,6 +80,7 @@ workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+sqlformat.workspace = true
 
 [[bench]]
 name = "chunks_select"
@@ -89,6 +90,10 @@ required-features = ["server-logic"]
 [features]
 # Dependencies only in use by the server-logic:
 server-logic = [
+    "dep:clap",
+    "dep:dashmap",
+    "dep:moro-local",
+    "dep:opentelemetry-resource-detectors",
     "dep:sqlx",
     "dep:libsqlite3-sys",
     "dep:opentelemetry-otlp",
