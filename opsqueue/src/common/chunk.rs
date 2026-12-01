@@ -248,7 +248,7 @@ pub mod db {
     };
     use crate::common::errors::{DatabaseError, E, SubmissionNotFound};
     use crate::db::{Connection, True, WriterConnection};
-    use axum_prometheus::metrics::{counter, gauge};
+    use axum_prometheus::metrics::counter;
     use sqlx::{QueryBuilder, Sqlite};
     use sqlx::{query, query_as, query_scalar};
 
@@ -288,28 +288,6 @@ pub mod db {
             let x = ChunkIndex::try_from(inner)?;
             Ok(x)
         }
-    }
-
-    /// Insert one chunk row.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database operation fails.
-    #[tracing::instrument(skip(conn))]
-    pub async fn insert_chunk(
-        chunk: Chunk,
-        mut conn: impl WriterConnection<Transaction = True>,
-    ) -> sqlx::Result<()> {
-        query!(
-            "INSERT INTO chunks (submission_id, chunk_index, input_content) VALUES ($1, $2, $3)",
-            chunk.submission_id,
-            chunk.chunk_index,
-            chunk.input_content
-        )
-        .execute(conn.get_inner())
-        .await?;
-        conn.on_commit(|| gauge!(crate::prometheus::CHUNKS_BACKLOG_GAUGE).increment(1));
-        Ok(())
     }
 
     /// Mark a chunk as completed and update related submission state.
@@ -513,7 +491,6 @@ pub mod db {
 
         tx.on_commit(|| {
             counter!(crate::prometheus::CHUNKS_FAILED_COUNTER).increment(1);
-            gauge!(crate::prometheus::CHUNKS_BACKLOG_GAUGE).decrement(1);
         });
         Ok(())
         })).await
@@ -864,20 +841,29 @@ pub mod test {
     use tokio::sync::Notify;
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
-    pub async fn test_insert_chunk(db: sqlx::SqlitePool) {
+    pub async fn test_insert_many_chunks(db: sqlx::SqlitePool) {
         let db = WriterPool::new(db);
         let mut conn = db.writer_conn().await.unwrap();
-        let chunk = Chunk::new(
-            u63::new(1).into(),
-            u63::new(0).into(),
-            vec![1, 2, 3, 4, 5].into(),
-        );
+        let chunks = [
+            Chunk::new(
+                u63::new(1).into(),
+                u63::new(0).into(),
+                vec![1, 2, 3, 4, 5].into(),
+            ),
+            Chunk::new(
+                u63::new(1).into(),
+                u63::new(1).into(),
+                vec![6, 7, 8, 9, 10].into(),
+            ),
+        ];
 
         assert_eq!(count_chunks(&mut conn).await.unwrap(), 0);
-        conn.transaction(move |mut tx| Box::pin(async move { insert_chunk(chunk, &mut tx).await }))
-            .await
-            .unwrap();
-        assert_eq!(count_chunks(&mut conn).await.unwrap(), 1);
+        conn.transaction(move |mut tx| {
+            Box::pin(async move { insert_many_chunks(chunks, &mut tx).await })
+        })
+        .await
+        .unwrap();
+        assert_eq!(count_chunks(&mut conn).await.unwrap(), 2);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -892,7 +878,7 @@ pub mod test {
         );
         let chunk_to_insert = chunk.clone();
         conn.transaction(move |mut tx| {
-            Box::pin(async move { insert_chunk(chunk_to_insert, &mut tx).await })
+            Box::pin(async move { insert_many_chunks([chunk_to_insert], &mut tx).await })
         })
         .await
         .unwrap();
@@ -921,7 +907,7 @@ pub mod test {
         let submission_to_insert = submission.clone();
         conn.transaction(move |mut tx| {
             Box::pin(async move {
-                insert_chunk(chunk_to_insert, &mut tx).await?;
+                insert_many_chunks([chunk_to_insert], &mut tx).await?;
                 insert_submission_raw(&submission_to_insert, &mut tx).await
             })
         })
@@ -1033,7 +1019,7 @@ pub mod test {
 
         let chunk_to_insert = chunk.clone();
         conn.transaction(move |mut tx| {
-            Box::pin(async move { insert_chunk(chunk_to_insert, &mut tx).await })
+            Box::pin(async move { insert_many_chunks([chunk_to_insert], &mut tx).await })
         })
         .await
         .unwrap();
