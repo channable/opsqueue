@@ -431,10 +431,47 @@ pub mod magic {
 
     /// Marks the type-level boolean `True`.
     ///
-    /// This marker lets generic code express a boolean constraint as a bound on an associated
-    /// type. When an API is forwarded through a generic wrapper such as `&mut C`, an equality
-    /// constraint on the wrapper's associated type may not provide a usable proof about the
-    /// wrapped type's associated type; this trait makes that proof explicit.
+    /// Sometimes the Rust compiler isn't smart enough to prove that it has a type-level True for
+    /// something. In that case, the `IsTrue` trait can be used to help it along.
+    ///
+    /// An example is if we declared `Connection:on_commit` as
+    ///
+    /// ```compile_fail
+    ///trait Connection {
+    ///    type Transaction: Bool;
+    ///
+    ///    fn on_commit(&mut self, f: impl FnOnce() + Send + Sync + 'static)
+    ///     where Self: Connection<Transaction = True>;
+    /// }
+    /// ```
+    ///
+    /// Which could be implemented and used fine in some cases. But would fail when implementing:
+    ///
+    /// ```compile_fail
+    /// impl<C> Connection for &mut C
+    /// where
+    ///     C: Connection
+    /// {
+    ///     type Transaction = <C as Connection>::Transaction;
+    ///
+    ///     fn on_commit(&mut self, f: impl FnOnce() + Send + Sync + 'static)
+    ///      where Self: Connection<Transaction = True>,
+    ///     {
+    ///         // Rust fails to infer that `(*self)::Transaction == True`.
+    ///         <C as Connection>::on_commit(*self, f);
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// This can be resolved by declaring using `IsTrue` instead:
+    /// ```compile_fail
+    ///trait Connection {
+    ///    type Transaction: Bool;
+    ///
+    ///    fn on_commit(&mut self, f: impl FnOnce() + Send + Sync + 'static)
+    ///     where Self::Transaction: IsTrue;
+    /// }
+    /// ```
     pub trait IsTrue: Bool {}
 
     impl IsTrue for True {}
