@@ -599,12 +599,13 @@ pub mod db {
 
     /// Creates a new submission with the given chunks and inserts it into the database.
     ///
-    /// If `paused` is false and the number of chunks is 0, the submission is marked
-    /// as completed immediately afterwards.
+    /// If `initial_status` is `InProgress` and the number of chunks is 0, the submission is marked
+    /// as completed immediately afterwards. If there are chunks, any waiting consumers are woken
+    /// via `notify_on_available`.
     ///
-    /// If `paused` is true, the submission is inserted directly into `submissions_paused`
-    /// (and its chunks into `chunks_paused`), so it won't be picked up by consumers
-    /// until explicitly unpaused. Zero-chunk paused submissions stay paused.
+    /// If `initial_status` is `Paused`, the submission is inserted directly into
+    /// `submissions_paused` (and its chunks into `chunks_paused`), so it won't be picked up by
+    /// consumers until explicitly unpaused. Zero-chunk paused submissions stay paused.
     ///
     /// # Panics
     ///
