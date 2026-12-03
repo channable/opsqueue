@@ -1,4 +1,8 @@
 mod async_util;
+#[expect(
+    clippy::clone_on_copy,
+    reason = "PyO3's from_py_object generates clone calls for Copy pyclasses"
+)]
 pub mod common;
 pub mod consumer;
 pub mod errors;

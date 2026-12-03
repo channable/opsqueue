@@ -1180,6 +1180,7 @@ pub mod db {
     /// Returns an error if database operations fail, the submission is missing,
     /// or it is already in a terminal non-cancellable state.
     #[tracing::instrument(skip(conn))]
+    #[allow(clippy::result_large_err)]
     pub async fn cancel_submission(
         id: SubmissionId,
         mut conn: impl WriterConnection,

@@ -121,6 +121,7 @@ where
 /// 404 if the submission could not be found.
 /// 409 if the submission could not be cancelled.
 /// 500 if a `DatabaseError` occurred.
+#[allow(clippy::result_large_err)]
 async fn cancel_submission(
     State(state): State<ServerState>,
     Path(submission_id): Path<SubmissionId>,
@@ -145,6 +146,7 @@ async fn cancel_submission(
 /// 200 if the submission was successfully unpaused.
 /// 404 if the submission could not be found in the paused state.
 /// 500 if a `DatabaseError` occurred.
+#[allow(clippy::result_large_err)]
 async fn unpause_submission(
     State(state): State<ServerState>,
     Path(submission_id): Path<SubmissionId>,
@@ -187,6 +189,7 @@ async fn lookup_submission_id_by_prefix(
 
 /// 200 if the query was successful.
 /// 400 if the query exceeded the maximum lookup amount.
+#[allow(clippy::result_large_err)]
 async fn lookup_submission_ids_by_strategic_metadata(
     State(state): State<ServerState>,
     extract::Json(strategic_metadata): extract::Json<StrategicMetadataMap>,

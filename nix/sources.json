@@ -29,10 +29,10 @@
         "homepage": "",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "47759faaddf38fadaf172151ca9df8adae9c0b2e",
-        "sha256": "01cwagfvd1bv4qgqpjcar6v0k66kcpnk4j2k71kdhhsj5yc81bqc",
+        "rev": "5543c39be2dcdd4e126736a764789e7ed7af4f74",
+        "sha256": "15f7yihikdrnafx0sb8asi7jfa15cq4ifqa4rcw7sq71zxi4yy7b",
         "type": "tarball",
-        "url": "https://github.com/oxalica/rust-overlay/archive/47759faaddf38fadaf172151ca9df8adae9c0b2e.tar.gz",
+        "url": "https://github.com/oxalica/rust-overlay/archive/5543c39be2dcdd4e126736a764789e7ed7af4f74.tar.gz",
         "url_template": "https://github.com/<owner>/<repo>/archive/<rev>.tar.gz"
     }
 }
