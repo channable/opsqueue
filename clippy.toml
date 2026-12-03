@@ -1,4 +1,5 @@
 allowed-duplicate-crates = [
+    "base64",
     "block-buffer",
     "cpufeatures",
     "crypto-common",
@@ -10,7 +11,6 @@ allowed-duplicate-crates = [
     "rand",
     "rand_core",
     "sha1",
-    "sha2",
     "syn",
     "tokio-tungstenite",
     "tower-http",
