@@ -213,6 +213,10 @@ impl ConsumerConn {
             WantToReserveChunks { max, strategy } => {
                 // Start listening on `notify_on_available` immediately. In order to wake consumers
                 // when a notification happens concurrently with the execution of the code below.
+                // Consider what would happen if we started listening after 'fetch_and_reserve_chunks'
+                // returned no available chunks: there would be a gap in time before we start
+                // listening when we might have missed some chunk becoming available.
+
                 let mut notification = Box::pin(self.notify_on_available.clone().notified_owned());
                 notification.as_mut().enable();
 

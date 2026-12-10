@@ -255,12 +255,14 @@ impl Completer {
                             id,
                             // We remove the reservation with a slight delay if the chunk was
                             // completed. We do this because a concurrent thread in
-                            // `ConsumerState::fetch_and_reserve_chunks` might re-reserve completed
-                            // chunks.
+                            // `ConsumerState::fetch_and_reserve_chunks` might otherwise
+                            // re-reserve completed chunks (that it sees as incomplete due to
+                            // starting to read from the DB before the chunk was completed).
                             //
                             // We don't delay when there was an error, and thus the completion
-                            // wasn't successful. Otherwise, the consumers notified below wouldn't
-                            // see the unreserved chunk and would go back to sleep.
+                            // wasn't successful. Otherwise (if we delayed), the consumers
+                            // notified below would see the chunk as still reserved in memory
+                            // and would go back to sleep.
                             db_res.is_ok(),
                         )
                         .await
