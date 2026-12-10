@@ -8,6 +8,7 @@ use std::{
 };
 
 use axum::extract::ws::{Message, WebSocket};
+use axum_prometheus::metrics::counter;
 use futures::SinkExt;
 use tokio::{
     select,
@@ -50,6 +51,7 @@ pub struct ConsumerConn {
     heartbeat_interval: tokio::time::Interval,
     heartbeats_missed: usize,
     max_missable_heartbeats: usize,
+    fallback_poll_interval: Duration,
     // Channel with which the rest of the server can send messages to this particular client
     tx: UnboundedSender<ChunkId>,
     rx: UnboundedReceiver<ChunkId>,
@@ -87,6 +89,7 @@ impl ConsumerConn {
             heartbeat_interval,
             heartbeats_missed,
             max_missable_heartbeats: server_state.config.max_missable_heartbeats,
+            fallback_poll_interval: server_state.config.consumer_fallback_poll_interval.into(),
             tx,
             rx,
             tx2,
@@ -244,8 +247,19 @@ impl ConsumerConn {
                             msg.nonce
                         );
                         let tx2 = self.tx2.clone();
+                        let consumer_fallback_poll_interval = self.fallback_poll_interval;
                         tokio::spawn(async move {
-                            notification.await;
+                            if tokio::time::timeout(consumer_fallback_poll_interval, notification)
+                                .await
+                                .is_err()
+                            {
+                                tracing::debug!(
+                                    "Consumer fallback poll interval elapsed; retrying reservation for nonce {}",
+                                    msg.nonce
+                                );
+                                counter!(crate::prometheus::CONSUMER_FALLBACK_POLLS_COUNTER)
+                                    .increment(1);
+                            }
                             let _ = tx2.send(RetryReservation {
                                 nonce: msg.nonce,
                                 max,
