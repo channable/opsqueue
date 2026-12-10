@@ -5,22 +5,13 @@
 /// if the request fails, none of the events should be acted upon, and an error status code should
 /// be returned. Opsqueue will resubmit the events at a later point in time.
 ///
-/// A reasonable question would be why the delegation extension requires submissions to be created
-/// in a paused state out-of-band, instead of them being created as part of delegation. The answer
-/// to that is two-fold:
-///  - When creating as part of delegation, the delegator necessarily has to carry the state needed
-///    to create the submission. Therefore, there would be tight coupling between said state in the
-///    delegator and Opsqueue. As a result, whenever we would make changes to e.g.
-///    `insert_submission` we would have to ensure that the state in the delegator is taken into
-///    account. That would be easy to forget about.
-///  - With the current approach the Opsqueue API can be used as-is, delegation is just a thing on
-///    top. E.g. if the submission would be inserted via the delegator we would have to somehow
-///    get the `submission_id` back to the caller, but it's not obvious how to do that, since
-///    insertion might happen at a (way) later point in time.
+/// A delegated job payload is an insert request. Its submission and delegation record are created
+/// together, and repeated events for the same external task reuse the existing submission.
 use crate::common::errors::{E, SubmissionNotFound};
 use crate::common::extension::CoreApi;
 use crate::common::submission::{SubmissionId, SubmissionStatus};
-use crate::db::{Connection, DBPools, WriterConnection};
+use crate::db::{Connection, DBPools, True, WriterConnection};
+use crate::producer::InsertSubmission;
 use crate::tracing::as_dyn_error;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -114,13 +105,8 @@ enum IncomingDelegationEvent {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct DelegatedJob {
     task_id: String,
-    payload: DelegatedJobPayload,
+    payload: InsertSubmission,
     job_id: serde_json::Value, // Extra identifier used only for logging purposes.
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct DelegatedJobPayload {
-    submission_id: SubmissionId,
 }
 
 /// Delegation events sent from Opsqueue to the external orchestrator.
@@ -225,14 +211,17 @@ async fn handle_worker_events(
 ) -> sqlx::Result<()> {
     let transaction_core_api = core_api.clone();
 
-    let unpaused = conn.transaction(move |mut tx| {
+    conn.transaction(move |mut tx| {
         Box::pin(async move {
-            let mut unpaused = false;
             for event in events {
                 match event {
                     IncomingDelegationEvent::Delegate(delegations) => {
                         for delegation in delegations {
-                            unpaused |= handle_delegate_event(&transaction_core_api, &mut tx, &delegation)
+                            handle_delegate_event(
+                                &transaction_core_api,
+                                &mut tx,
+                                delegation,
+                            )
                                 .await
                                 .inspect_err(|e| {
                                     tracing::error!(
@@ -256,62 +245,50 @@ async fn handle_worker_events(
                 }
             }
 
-            Ok::<_, sqlx::Error>(unpaused)
+            Ok::<_, sqlx::Error>(())
         })
-    }).await?;
-
-    if unpaused {
-        // TODO(https://github.com/channable/opsqueue/issues/205): Remove this method after we
-        //  schedule the call to `notify_on_insert` as part of `unpause_submission`.
-        core_api.notify_consumers();
-    }
+    })
+    .await?;
     Ok(())
 }
 
-#[tracing::instrument(level = "debug", skip(conn, core_api))]
+#[tracing::instrument(level = "debug", skip(conn, job))]
 async fn handle_delegate_event(
     core_api: &CoreApi,
-    conn: &mut impl WriterConnection,
-    job: &DelegatedJob,
-) -> sqlx::Result<bool> {
+    conn: &mut impl WriterConnection<Transaction = True>,
+    job: DelegatedJob,
+) -> sqlx::Result<()> {
     let external_task_id = &job.task_id;
     let external_job_id = job.job_id.to_string();
-    let submission_id = job.payload.submission_id;
+    let already_registered = sqlx::query!(
+        r#"SELECT submission_id AS "submission_id!: SubmissionId"
+           FROM delegated_submissions
+           WHERE external_task_id = $1"#,
+        external_task_id,
+    )
+    .fetch_optional(conn.get_inner())
+    .await?;
 
-    let rows_affected =
+    let submission_id = if let Some(row) = already_registered {
+        tracing::debug!(
+            submission_id = %row.submission_id,
+            %external_task_id,
+            "Reusing submission for already registered delegated task"
+        );
+        row.submission_id
+    } else {
+        let submission_id = core_api
+            .insert_submission(job.payload, &mut *conn)
+            .await
+            .map_err(|error| error.0)?;
+
         insert_delegated_submission(conn, submission_id, external_task_id, &external_job_id)
             .await?;
-
-    if rows_affected == 0 {
-        tracing::debug!(
-            %submission_id,
-            %external_task_id,
-            %external_job_id,
-            "Delegated submission was already registered"
-        );
-    }
-
-    let unpaused = match core_api.unpause_submission(submission_id, conn).await {
-        Ok(()) => true,
-        Err(E::R(SubmissionNotFound(_))) => {
-            // Note that this path could be hit when resubmitting a task with the same
-            // submission id.
-            //
-            // Also see `out_of_date_delegated_submission` for which status we report in these
-            // cases (especially the case where the submission was already cleaned up).
-            tracing::debug!(%submission_id, "Submission was not in paused state; either already active/completed/failed or already cleaned up.");
-
-            // Send a notification, s.t. the status is promptly reported to the external system.
-            core_api.notify_submission_status_changed(submission_id);
-            false
-        }
-        Err(E::L(db_err)) => {
-            tracing::error!(%submission_id, "DB error unpausing submission: {db_err:?}");
-            return Err(db_err.0);
-        }
+        submission_id
     };
 
-    Ok(unpaused)
+    core_api.notify_submission_status_changed_on_commit(submission_id, conn);
+    Ok(())
 }
 
 #[tracing::instrument(level = "debug", skip(conn, core_api))]
@@ -819,9 +796,10 @@ pub mod test {
     use crate::common::submission::{InitialSubmissionStatus, SubmissionId, SubmissionStatus};
     use crate::db::{Connection, DBPools};
     use crate::delegation::server::{
-        DelegatedJob, DelegatedJobPayload, ReportTrigger, ServerState, handle_delegate_event,
-        handle_kill_event, insert_delegated_submission, report_submission_status,
+        DelegatedJob, IncomingDelegationEvent, ReportTrigger, ServerState, handle_kill_event,
+        handle_worker_events, insert_delegated_submission, report_submission_status,
     };
+    use crate::producer::{ChunkContents, InsertSubmission};
     use axum::http::Request;
     use axum::{Json, Router, body::Body, routing::post};
     use http::{StatusCode, header};
@@ -1096,221 +1074,112 @@ pub mod test {
         }
     }
 
+    fn delegated_job(
+        task_id: &str,
+        initial_status: InitialSubmissionStatus,
+        contents: Vec<Option<Vec<u8>>>,
+    ) -> DelegatedJob {
+        DelegatedJob {
+            task_id: task_id.to_owned(),
+            payload: InsertSubmission {
+                chunk_contents: ChunkContents::Direct { contents },
+                metadata: None,
+                strategic_metadata: StrategicMetadataMap::default(),
+                chunk_size: None,
+                initial_status,
+            },
+            job_id: json!("test-job"),
+        }
+    }
+
     #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_paused_submission(db: sqlx::SqlitePool) {
+    async fn handle_delegate_event_creates_submission_and_reuses_it_on_retry(db: sqlx::SqlitePool) {
         let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = test
-            .create_submission(InitialSubmissionStatus::Paused, vec![Some("foo".into())])
-            .await;
-        let initial_status = test.submission_status(submission_id).await;
-        assert!(matches!(initial_status, Some(SubmissionStatus::Paused(_))));
-
         let mut submission_status_changes = test.start_listening_for_submission_status_changes();
         let mut conn = test.pool.writer_conn().await.unwrap();
 
-        // Twice for idempotency.
-        for _ in 0..2 {
-            // Code under test
-            handle_delegate_event(
-                &test.core_api,
-                &mut conn,
-                &DelegatedJob {
-                    task_id: "test".to_owned(),
-                    payload: DelegatedJobPayload { submission_id },
-                    job_id: json!("test-job"),
-                },
-            )
-            .await
-            .unwrap();
+        handle_worker_events(
+            &test.core_api,
+            &mut conn,
+            vec![IncomingDelegationEvent::Delegate(vec![delegated_job(
+                "test",
+                InitialSubmissionStatus::InProgress,
+                vec![Some("foo".into())],
+            )])],
+        )
+        .await
+        .unwrap();
 
-            // Assertions
-            assert!(matches!(
-                test.submission_status(submission_id).await,
-                Some(SubmissionStatus::InProgress(_))
-            ));
-            assert_eq!(test.count_delegated_submissions().await, 1);
-            submission_status_changes.assert_received(submission_id);
-        }
-        let external_job_id = sqlx::query_scalar!(
-            "SELECT external_job_id FROM delegated_submissions WHERE submission_id = $1",
-            submission_id,
+        let registered = sqlx::query!(
+            r#"SELECT submission_id AS "submission_id!: SubmissionId", external_job_id
+               FROM delegated_submissions
+               WHERE external_task_id = 'test'"#,
         )
         .fetch_one(conn.get_inner())
         .await
         .unwrap();
-        assert_eq!(external_job_id, json!("test-job").to_string());
-    }
+        let submission_id = registered.submission_id;
+        assert!(matches!(
+            test.submission_status(submission_id).await,
+            Some(SubmissionStatus::InProgress(_))
+        ));
+        assert_eq!(test.count_submissions().await, 1);
+        assert_eq!(test.count_delegated_submissions().await, 1);
+        assert_eq!(registered.external_job_id, json!("test-job").to_string());
+        submission_status_changes.assert_received(submission_id);
 
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_in_progress_submission(db: sqlx::SqlitePool) {
-        let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = test
-            .create_submission(
+        handle_worker_events(
+            &test.core_api,
+            &mut conn,
+            vec![IncomingDelegationEvent::Delegate(vec![delegated_job(
+                "test",
                 InitialSubmissionStatus::InProgress,
+                vec![Some("different payload".into())],
+            )])],
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            test.submission_status(submission_id).await,
+            Some(SubmissionStatus::InProgress(_))
+        ));
+        assert_eq!(test.count_submissions().await, 1);
+        assert_eq!(test.count_delegated_submissions().await, 1);
+        submission_status_changes.assert_received(submission_id);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn handle_delegate_event_preserves_initial_submission_status(db: sqlx::SqlitePool) {
+        let test = TestContext::new(DBPools::from_test_pool(&db));
+        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
+        let mut conn = test.pool.writer_conn().await.unwrap();
+
+        handle_worker_events(
+            &test.core_api,
+            &mut conn,
+            vec![IncomingDelegationEvent::Delegate(vec![delegated_job(
+                "test",
+                InitialSubmissionStatus::Paused,
                 vec![Some("foo".into())],
-            )
-            .await;
-        let before = test.submission_status(submission_id).await;
-        assert!(matches!(before, Some(SubmissionStatus::InProgress(_))));
-
-        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
-        let mut conn = test.pool.writer_conn().await.unwrap();
-
-        // Code under test
-        handle_delegate_event(
-            &test.core_api,
-            &mut conn,
-            &DelegatedJob {
-                task_id: "test".to_owned(),
-                payload: DelegatedJobPayload { submission_id },
-                job_id: json!("test-job"),
-            },
+            )])],
         )
         .await
         .unwrap();
 
-        // Assertions
-        assert_eq!(test.submission_status(submission_id).await, before);
-        assert_eq!(test.count_delegated_submissions().await, 1);
-        submission_status_changes.assert_received(submission_id);
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_completed_submission(db: sqlx::SqlitePool) {
-        let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = test
-            .create_submission(InitialSubmissionStatus::InProgress, vec![])
-            .await;
-        let before = test.submission_status(submission_id).await;
-        assert!(matches!(before, Some(SubmissionStatus::Completed(_))));
-
-        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
-        let mut conn = test.pool.writer_conn().await.unwrap();
-
-        // Code under test
-        handle_delegate_event(
-            &test.core_api,
-            &mut conn,
-            &DelegatedJob {
-                task_id: "test".to_owned(),
-                payload: DelegatedJobPayload { submission_id },
-                job_id: json!("test-job"),
-            },
+        let submission_id = sqlx::query_scalar!(
+            r#"SELECT submission_id AS "submission_id: SubmissionId"
+               FROM delegated_submissions
+               WHERE external_task_id = 'test'"#,
         )
+        .fetch_one(conn.get_inner())
         .await
         .unwrap();
-
-        // Assertions
-        assert_eq!(test.submission_status(submission_id).await, before);
-        assert_eq!(test.count_delegated_submissions().await, 1);
-        submission_status_changes.assert_received(submission_id);
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_failed_submission(db: sqlx::SqlitePool) {
-        let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = test
-            .create_submission(
-                InitialSubmissionStatus::InProgress,
-                vec![Some("foo".into())],
-            )
-            .await;
-        test.fail_submission(submission_id).await;
-        let before = test.submission_status(submission_id).await;
-        assert!(matches!(before, Some(SubmissionStatus::Failed(_, _))));
-
-        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
-        let mut conn = test.pool.writer_conn().await.unwrap();
-
-        // Code under test
-        handle_delegate_event(
-            &test.core_api,
-            &mut conn,
-            &DelegatedJob {
-                task_id: "test".to_owned(),
-                payload: DelegatedJobPayload { submission_id },
-                job_id: json!("test-job"),
-            },
-        )
-        .await
-        .unwrap();
-
-        // Assertions
-        assert_eq!(test.submission_status(submission_id).await, before);
-        assert_eq!(test.count_delegated_submissions().await, 1);
-        submission_status_changes.assert_received(submission_id);
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_cancelled_submission(db: sqlx::SqlitePool) {
-        let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = test
-            .create_submission(
-                InitialSubmissionStatus::InProgress,
-                vec![Some("foo".into())],
-            )
-            .await;
-        test.cancel_submission(submission_id).await;
-        let before = test.submission_status(submission_id).await;
-        assert!(matches!(before, Some(SubmissionStatus::Cancelled(_))));
-
-        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
-        let mut conn = test.pool.writer_conn().await.unwrap();
-
-        // Code under test
-        handle_delegate_event(
-            &test.core_api,
-            &mut conn,
-            &DelegatedJob {
-                task_id: "test".to_owned(),
-                payload: DelegatedJobPayload { submission_id },
-                job_id: json!("test-job"),
-            },
-        )
-        .await
-        .unwrap();
-
-        // Assertions
-        assert_eq!(test.submission_status(submission_id).await, before);
-        assert_eq!(test.count_delegated_submissions().await, 1);
-        submission_status_changes.assert_received(submission_id);
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn handle_delegate_event_for_missing_submission(db: sqlx::SqlitePool) {
-        let test = TestContext::new(DBPools::from_test_pool(&db));
-
-        // Fixture setup
-        let submission_id = SubmissionId::new();
-
-        let mut submission_status_changes = test.start_listening_for_submission_status_changes();
-        let mut conn = test.pool.writer_conn().await.unwrap();
-
-        // Code under test
-        handle_delegate_event(
-            &test.core_api,
-            &mut conn,
-            &DelegatedJob {
-                task_id: "test".to_owned(),
-                payload: DelegatedJobPayload { submission_id },
-                job_id: json!("test-job"),
-            },
-        )
-        .await
-        .unwrap();
-
-        // Assertions
-        assert_eq!(test.submission_status(submission_id).await, None);
+        assert!(matches!(
+            test.submission_status(submission_id).await,
+            Some(SubmissionStatus::Paused(_))
+        ));
+        assert_eq!(test.count_submissions_paused().await, 1);
         assert_eq!(test.count_delegated_submissions().await, 1);
         submission_status_changes.assert_received(submission_id);
     }
@@ -1325,11 +1194,7 @@ pub mod test {
         let mut test_server = TestServer::new(&test, mock_delegator.url.clone());
 
         // Fixture setup
-        let submission = test
-            .create_submission(InitialSubmissionStatus::Paused, vec![Some("foo".into())])
-            .await;
-
-        assert_eq!(test.count_submissions_paused().await, 1);
+        assert_eq!(test.count_submissions_paused().await, 0);
         assert_eq!(test.count_delegated_submissions().await, 0);
 
         let mut delegator_events = mock_delegator.start_listening_for_delegator_events();
@@ -1340,13 +1205,11 @@ pub mod test {
             .submit_events(json!([
                 {
                     "type": "delegate",
-                    "contents": [DelegatedJob {
-                        task_id: "test".to_string(),
-                        payload: DelegatedJobPayload {
-                            submission_id: submission,
-                        },
-                        job_id: json!("test-job"),
-                    }]
+                    "contents": [delegated_job(
+                        "test",
+                        InitialSubmissionStatus::InProgress,
+                        vec![Some("foo".into())],
+                    )]
                 }
             ]))
             .await;

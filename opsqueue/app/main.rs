@@ -63,9 +63,6 @@ pub async fn async_main() {
     // Meaning that it might happen that a notification is missed. However, this is generally safe,
     // since the failing submission will be picked up as usual whenever another
     // notification is sent.
-    //
-    // TODO(https://github.com/channable/opsqueue/issues/193): Incorporate a fallback timer, such
-    //  that consumers check for new work at least every x seconds?
     let notify_on_insert = Arc::new(Notify::new());
     // Triggered when a submission's status changes.
     // Exposed via the CoreApi for use in extensions (e.g. the delegation extension).

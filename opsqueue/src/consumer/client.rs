@@ -582,6 +582,7 @@ mod tests {
         let ws_uri = "ws://0.0.0.0:10083";
         let cancellation_token = CancellationToken::new();
         let task_tracker = TaskTracker::new();
+        let submission_status_changed = tokio::sync::broadcast::channel(10).0;
 
         let mut conn = db_pools.writer_conn().await.unwrap();
         let input_chunks = vec![
@@ -656,9 +657,13 @@ mod tests {
             let _three = three.await;
             let _two = two.await;
 
-            crate::common::submission::db::cancel_submission(submission_id, &mut conn)
-                .await
-                .unwrap();
+            crate::common::submission::db::cancel_submission(
+                submission_id,
+                &mut conn,
+                &submission_status_changed,
+            )
+            .await
+            .unwrap();
         }
     }
 }

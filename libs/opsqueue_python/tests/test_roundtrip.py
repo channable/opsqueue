@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
+import multiprocess  # type: ignore[import-untyped]
 import pytest
 from conftest import (
     OpsqueueProcess,
@@ -800,18 +801,20 @@ def test_delegation_wakes_waiting_consumer() -> None:
         command_args=["--delegation-server-url", "http://127.0.0.1:1"]
     ) as opsqueue:
         url = "file:///tmp/opsqueue/test_delegation_wakes_waiting_consumer"
-        producer = ProducerClient(f"localhost:{opsqueue.port}", url)
+        processed_values: multiprocess.Queue[int] = multiprocess.Queue()
 
-        def run_consumer() -> None:
-            ConsumerClient(f"localhost:{opsqueue.port}", url).run_each_op(increment)
+        def run_consumer(processed_values: multiprocess.Queue[int]) -> None:
+            def record_increment(value: int) -> int:
+                result = increment(value)
+                processed_values.put(result)
+                return result
 
-        with background_process(run_consumer):
+            ConsumerClient(f"localhost:{opsqueue.port}", url).run_each_op(
+                record_increment, serialization_format=json_as_bytes
+            )
+
+        with background_process(run_consumer, args=(processed_values,)):
             for value in range(3):
-                submission = producer.insert_submission(
-                    [value],
-                    chunk_size=1,
-                    initial_status=InitialSubmissionStatus.Paused,
-                )
                 event = [
                     {
                         "type": "delegate",
@@ -819,7 +822,19 @@ def test_delegation_wakes_waiting_consumer() -> None:
                             {
                                 "job_id": {"test": "hi"},
                                 "task_id": f"test-{value}",
-                                "payload": {"submission_id": submission.id},
+                                "payload": {
+                                    "chunk_contents": {
+                                        "Direct": {
+                                            "contents": [
+                                                list(json_as_bytes.dumps([value]))
+                                            ]
+                                        }
+                                    },
+                                    "metadata": None,
+                                    "strategic_metadata": {},
+                                    "chunk_size": 1,
+                                    "initial_status": "InProgress",
+                                },
                             }
                         ],
                     }
@@ -831,11 +846,10 @@ def test_delegation_wakes_waiting_consumer() -> None:
                 )
                 with urllib.request.urlopen(request, timeout=2) as response:
                     assert response.status == 202
-                assert list(
-                    producer.blocking_stream_completed_submission(
-                        submission, timeout=SUBMISSION_COMPLETED_TIMEOUT
-                    )
-                ) == [value + 1]
+                assert (
+                    processed_values.get(timeout=SUBMISSION_COMPLETED_TIMEOUT)
+                    == value + 1
+                )
 
 
 def test_unpause_not_found(opsqueue: OpsqueueProcess) -> None:

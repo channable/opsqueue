@@ -304,35 +304,36 @@ pub mod db {
         mut conn: impl WriterConnection,
         submission_status_changed: &tokio::sync::broadcast::Sender<SubmissionId>,
     ) -> Result<(), E<DatabaseError, SubmissionNotFound>> {
-        let completed_submission = conn
-            .transaction(move |mut tx| {
-                Box::pin(async move {
-                    let chunk_moved = complete_chunk_raw(chunk_id, output_content, &mut tx).await?;
+        let submission_status_changed = submission_status_changed.clone();
+        conn.transaction(move |mut tx| {
+            Box::pin(async move {
+                let chunk_moved = complete_chunk_raw(chunk_id, output_content, &mut tx).await?;
 
-                    let mut completed_submission = false;
-                    if chunk_moved {
-                        completed_submission =
-                            crate::common::submission::db::maybe_complete_submission(
-                                chunk_id.submission_id,
-                                &mut tx,
-                            )
-                            .await?;
-                    } else {
-                        tracing::warn!(
-                            "Could not complete chunk {:?} because it was either: \
-                completed, failed, or cancelled before. Ignoring.",
-                            chunk_id
-                        );
+                if chunk_moved {
+                    let completed_submission =
+                        crate::common::submission::db::maybe_complete_submission(
+                            chunk_id.submission_id,
+                            &mut tx,
+                        )
+                        .await?;
+                    if completed_submission {
+                        let submission_status_changed = submission_status_changed.clone();
+                        tx.on_commit(move || {
+                            let _ = submission_status_changed.send(chunk_id.submission_id);
+                        });
                     }
+                } else {
+                    tracing::warn!(
+                        "Could not complete chunk {:?} because it was either: \
+            completed, failed, or cancelled before. Ignoring.",
+                        chunk_id
+                    );
+                }
 
-                    Result::<bool, E<DatabaseError, SubmissionNotFound>>::Ok(completed_submission)
-                })
+                Result::<(), E<DatabaseError, SubmissionNotFound>>::Ok(())
             })
-            .await?;
-
-        if completed_submission {
-            let _ = submission_status_changed.send(chunk_id.submission_id);
-        }
+        })
+        .await?;
         Ok(())
     }
 
@@ -417,6 +418,7 @@ pub mod db {
         max_retries: u32,
         submission_status_changed: &tokio::sync::broadcast::Sender<SubmissionId>,
     ) -> Result<bool, DatabaseError> {
+        let submission_status_changed = submission_status_changed.clone();
         let failed_permanently = conn
             .transaction(move |mut tx| {
                 Box::pin(async move {
@@ -446,6 +448,11 @@ pub mod db {
                             )
                             .await?;
 
+                            let submission_status_changed = submission_status_changed.clone();
+                            tx.on_commit(move || {
+                                let _ = submission_status_changed.send(submission_id);
+                            });
+
                             Ok::<_, DatabaseError>(true)
                         } else {
                             tx.on_commit(|| {
@@ -466,10 +473,6 @@ pub mod db {
                 })
             })
             .await?;
-
-        if failed_permanently {
-            let _ = submission_status_changed.send(chunk_id.submission_id);
-        }
 
         Ok(failed_permanently)
     }

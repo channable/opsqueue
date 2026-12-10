@@ -1,9 +1,12 @@
 use crate::E;
 use crate::common::errors::{DatabaseError, E, SubmissionNotCancellable, SubmissionNotFound};
-use crate::common::submission::db::{cancel_submission, submission_status, unpause_submission};
+use crate::common::submission::db::{
+    cancel_submission, insert_submission_from_chunks, submission_status, unpause_submission,
+};
 use crate::common::submission::{SubmissionId, SubmissionStatus};
 use crate::db;
-use crate::db::{Connection, DBPools, WriterConnection};
+use crate::db::{Connection, DBPools, True, WriterConnection};
+use crate::producer::InsertSubmission;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -64,16 +67,48 @@ impl CoreApi {
         self.submission_status_changed_tx.subscribe()
     }
 
-    /// Send a submission status change event.
-    pub(crate) fn notify_submission_status_changed(&self, id: SubmissionId) {
-        let _ = self.submission_status_changed_tx.send(id);
+    /// Schedule a submission status change event after the transaction commits.
+    pub(crate) fn notify_submission_status_changed_on_commit(
+        &self,
+        id: SubmissionId,
+        conn: &mut impl WriterConnection<Transaction = True>,
+    ) {
+        let submission_status_changed_tx = self.submission_status_changed_tx.clone();
+        conn.on_commit(move || {
+            let _ = submission_status_changed_tx.send(id);
+        });
     }
 
-    /// Wake waiting consumers after newly available work has been committed.
-    pub fn notify_consumers(&self) {
-        // TODO(https://github.com/channable/opsqueue/issues/205): Remove this method after we
-        //  schedule the call to `notify_on_insert` as part of `unpause_submission`.
-        self.notify_on_insert.notify_waiters();
+    /// Creates a new submission using the same options as the producer API.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if insertion fails.
+    pub async fn insert_submission(
+        &self,
+        request: InsertSubmission,
+        conn: impl WriterConnection,
+    ) -> Result<SubmissionId, DatabaseError> {
+        let InsertSubmission {
+            chunk_contents,
+            metadata,
+            strategic_metadata,
+            chunk_size,
+            initial_status,
+        } = request;
+        let (prefix, chunks) = chunk_contents.into_parts();
+
+        insert_submission_from_chunks(
+            prefix,
+            chunks,
+            metadata,
+            strategic_metadata,
+            chunk_size.unwrap_or_default(),
+            initial_status,
+            conn,
+            self.notify_on_insert.clone(),
+        )
+        .await
     }
 
     /// Unpauses the given submission.
@@ -102,6 +137,7 @@ impl CoreApi {
     ///
     /// Returns a database error if the update fails, `SubmissionNotFound` if the
     /// submission is missing, or `SubmissionNotCancellable` if it cannot be cancelled.
+    #[allow(clippy::result_large_err)]
     pub async fn cancel_submission(
         &self,
         id: SubmissionId,
@@ -121,5 +157,94 @@ impl CoreApi {
         mut conn: impl Connection,
     ) -> Result<Option<SubmissionStatus>, DatabaseError> {
         submission_status(id, &mut conn).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::StrategicMetadataMap;
+    use crate::common::chunk::ChunkSize;
+    use crate::common::submission::InitialSubmissionStatus;
+    use crate::common::submission::db::{
+        cleanup_old, insert_submission_from_chunks, submission_status,
+    };
+    use crate::db::DBPools;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Notify;
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn periodic_cleanup_respects_external_task_references(
+        pool_opts: sqlx::pool::PoolOptions<sqlx::Sqlite>,
+        conn_opts: sqlx::sqlite::SqliteConnectOptions,
+    ) {
+        struct TestExtension(Arc<AtomicBool>);
+
+        #[async_trait]
+        impl Extension for TestExtension {
+            async fn references_submission(
+                &self,
+                _submission: SubmissionId,
+                _conn: &mut db::conn::Writer<db::conn::NoTransaction>,
+            ) -> sqlx::Result<bool> {
+                Ok(self.0.load(Ordering::Relaxed))
+            }
+        }
+
+        let db = DBPools::from_test_options(pool_opts, conn_opts).await;
+
+        let submission = {
+            let mut conn = db.writer_conn().await.unwrap();
+            let submission = insert_submission_from_chunks(
+                None,
+                vec![],
+                None,
+                StrategicMetadataMap::default(),
+                ChunkSize::default(),
+                InitialSubmissionStatus::InProgress,
+                &mut conn,
+                Arc::new(Notify::new()),
+            )
+            .await
+            .unwrap();
+            sqlx::query!(
+                "UPDATE submissions_completed SET completed_at = julianday('now', '-1 day')"
+            )
+            .execute(conn.get_inner())
+            .await
+            .unwrap();
+
+            submission
+        };
+
+        let is_referenced = Arc::new(AtomicBool::new(true));
+        let extensions: Vec<Box<dyn Extension>> =
+            vec![Box::new(TestExtension(Arc::clone(&is_referenced)))];
+        cleanup_old(&db, chrono::Utc::now(), &extensions)
+            .await
+            .unwrap();
+
+        {
+            let mut conn = db.reader_conn().await.unwrap();
+            assert!(
+                submission_status(submission, &mut conn)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        is_referenced.store(false, Ordering::Relaxed);
+        cleanup_old(&db, chrono::Utc::now(), &extensions)
+            .await
+            .unwrap();
+
+        let mut conn = db.reader_conn().await.unwrap();
+        assert!(
+            submission_status(submission, &mut conn)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }
