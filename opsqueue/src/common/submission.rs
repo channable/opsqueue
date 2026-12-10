@@ -555,6 +555,7 @@ pub mod db {
         notify_on_available: Arc<Notify>,
         submission_status_changed: &tokio::sync::broadcast::Sender<SubmissionId>,
     ) -> Result<(), E<DatabaseError, SubmissionNotFound>> {
+        let submission_status_changed = submission_status_changed.clone();
         conn.transaction(move |mut tx| {
             Box::pin(async move {
                 unpause_submission_raw(id, &mut tx).await?;
@@ -566,13 +567,14 @@ pub mod db {
                 if !completed {
                     tx.on_commit(move || notify_on_available.notify_waiters());
                 }
+                tx.on_commit(move || {
+                    let _ = submission_status_changed.send(id);
+                });
 
                 Ok::<(), E<DatabaseError, SubmissionNotFound>>(())
             })
         })
         .await?;
-
-        let _ = submission_status_changed.send(id);
 
         Ok(())
     }
@@ -1195,10 +1197,17 @@ pub mod db {
         mut conn: impl WriterConnection,
         submission_status_changed: &tokio::sync::broadcast::Sender<SubmissionId>,
     ) -> Result<(), E![DatabaseError, SubmissionNotFound, SubmissionNotCancellable]> {
+        let submission_status_changed = submission_status_changed.clone();
         conn.transaction(move |mut tx| {
             Box::pin(async move {
                 match cancel_submission_notx(id, &mut tx).await {
-                    Ok(()) => Ok(()),
+                    Ok(()) => {
+                        let submission_status_changed = submission_status_changed.clone();
+                        tx.on_commit(move || {
+                            let _ = submission_status_changed.send(id);
+                        });
+                        Ok(())
+                    }
                     Err(E::L(db_err)) => Err(E::L(db_err)),
                     Err(E::R(not_found_err)) => {
                         // Submission was not found in the 'submissions' or 'submissions_paused'
@@ -1227,8 +1236,6 @@ pub mod db {
             })
         })
         .await?;
-
-        let _ = submission_status_changed.send(id);
 
         Ok(())
     }
@@ -1418,14 +1425,18 @@ pub mod db {
         mut conn: impl WriterConnection,
         submission_status_changed: &tokio::sync::broadcast::Sender<SubmissionId>,
     ) -> Result<(), DatabaseError> {
+        let submission_status_changed = submission_status_changed.clone();
         conn.transaction(move |mut tx| {
-            Box::pin(
-                async move { fail_submission_notx(id, failed_chunk_index, failure, &mut tx).await },
-            )
+            Box::pin(async move {
+                fail_submission_notx(id, failed_chunk_index, failure, &mut tx).await?;
+                tx.on_commit(move || {
+                    let _ = submission_status_changed.send(id);
+                });
+                Ok::<(), DatabaseError>(())
+            })
         })
         .await?;
 
-        let _ = submission_status_changed.send(id);
         Ok(())
     }
 
@@ -2286,8 +2297,8 @@ pub mod test {
             notify_on_insert.clone(),
             &submission_status_changed_tx,
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
 
         assert!(
             notified.now_or_never().is_some(),
@@ -2329,8 +2340,8 @@ pub mod test {
             notify_on_insert.clone(),
             &submission_status_changed_tx,
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
 
         assert!(
             notified.now_or_never().is_none(),

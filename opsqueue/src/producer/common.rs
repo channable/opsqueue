@@ -34,3 +34,15 @@ pub enum ChunkContents {
     /// but significantly less scalable than using `SeeObjectStorage`.
     Direct { contents: Vec<chunk::Content> },
 }
+
+impl ChunkContents {
+    pub(crate) fn into_parts(self) -> (Option<String>, Vec<chunk::Content>) {
+        match self {
+            Self::Direct { contents } => (None, contents),
+            Self::SeeObjectStorage { prefix, count } => {
+                let count = u64::from(count);
+                (Some(prefix), (0..count).map(|_| None).collect())
+            }
+        }
+    }
+}

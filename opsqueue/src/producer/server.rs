@@ -13,7 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio::sync::Notify;
 
-use super::common::{ChunkContents, InsertSubmission};
+use super::common::InsertSubmission;
 
 pub async fn serve_for_tests(database_pool: DBPools, server_addr: Box<str>) {
     let max_submissions = crate::config::Config::default().max_submissions_returned;
@@ -225,20 +225,14 @@ async fn insert_submission(
     Json(request): Json<InsertSubmission>,
 ) -> Result<Json<SubmissionId>, ServerError> {
     let mut conn = state.pool.writer_conn().await?;
-    let (prefix, chunk_contents) = match request.chunk_contents {
-        ChunkContents::Direct { contents } => (None, contents),
-        ChunkContents::SeeObjectStorage { prefix, count } => {
-            let count = u64::from(count);
-            (Some(prefix), (0..count).map(|_index| None).collect())
-        }
-    };
+    let (prefix, chunk_contents) = request.chunk_contents.into_parts();
     let submission_id = submission::db::insert_submission_from_chunks(
         prefix,
         chunk_contents,
         request.metadata,
         request.strategic_metadata,
         request.chunk_size.unwrap_or_default(),
-        request.initial_status.clone(),
+        request.initial_status,
         &mut conn,
         state.notify_on_insert.clone(),
     )
