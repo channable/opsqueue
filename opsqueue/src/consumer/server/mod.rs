@@ -35,9 +35,10 @@ pub async fn serve_for_tests(
     server_addr: Box<str>,
     cancellation_token: CancellationToken,
     reservation_expiration: Duration,
+    config: Config,
 ) {
     let notify_on_available = Arc::new(Notify::new());
-    let config = Box::leak(Box::default());
+    let config = Box::leak(Box::new(config));
     let state = ServerState::new(
         pool,
         notify_on_available,

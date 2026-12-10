@@ -570,7 +570,7 @@ mod tests {
 
     use super::*;
     use crate::common::submission::InitialSubmissionStatus;
-    use crate::{common::StrategicMetadataMap, db};
+    use crate::{common::StrategicMetadataMap, config::Config, db};
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     pub async fn test_fetch_chunks(pool: sqlx::SqlitePool) {
@@ -596,6 +596,7 @@ mod tests {
             uri.into(),
             cancellation_token,
             Duration::from_mins(1),
+            Config::default(),
         ));
 
         yield_now().await;
@@ -660,6 +661,62 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn fallback_poll_finds_work_without_notification(pool: sqlx::SqlitePool) {
+        let db_pools = db::DBPools::from_test_pool(&pool);
+        let uri = "0.0.0.0:10087";
+        let ws_uri = "ws://0.0.0.0:10087";
+        let cancellation_token = CancellationToken::new();
+        let task_tracker = TaskTracker::new();
+        let config = Config {
+            consumer_fallback_poll_interval: "100ms".parse().unwrap(),
+            ..Config::default()
+        };
+
+        let mut conn = db_pools.writer_conn().await.unwrap();
+        let _server_handle = task_tracker.spawn(crate::consumer::server::serve_for_tests(
+            db_pools,
+            uri.into(),
+            cancellation_token,
+            Duration::from_mins(1),
+            config,
+        ));
+        yield_now().await;
+
+        let client = Client::new(ws_uri).await.unwrap();
+        let next_reservation = client.reserve_chunks(1, Strategy::Oldest);
+        tokio::pin!(next_reservation);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(250), &mut next_reservation)
+                .await
+                .is_err(),
+            "Reservation should remain pending while there is no work"
+        );
+
+        let submission_id = crate::common::submission::db::insert_submission_from_chunks(
+            None,
+            vec![Some("fallback poll".into())],
+            None,
+            StrategicMetadataMap::default(),
+            ChunkSize::default(),
+            InitialSubmissionStatus::default(),
+            &mut conn,
+            // CRUCIAL DETAIL: This does not wake the consumer, because we use a separate
+            // notification channel.
+            Arc::new(Notify::new()),
+        )
+        .await
+        .unwrap();
+
+        let (chunk, _) = tokio::time::timeout(Duration::from_secs(2), &mut next_reservation)
+            .await
+            .expect("Fallback polling should retry the reservation")
+            .expect("No internal error")
+            .pop()
+            .unwrap();
+        assert_eq!(chunk.submission_id, submission_id);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn retry_wakes_waiting_consumer(pool: sqlx::SqlitePool) {
         let db_pools = db::DBPools::from_test_pool(&pool);
         let uri = "0.0.0.0:10084";
@@ -688,6 +745,7 @@ mod tests {
             uri.into(),
             cancellation_token,
             Duration::from_mins(1),
+            Config::default(),
         ));
         yield_now().await; // Give the server a chance to bind to the socket.
 
@@ -751,6 +809,7 @@ mod tests {
             uri.into(),
             cancellation_token,
             Duration::from_mins(1),
+            Config::default(),
         ));
         yield_now().await; // Give the server a chance to bind to the socket.
 
@@ -814,6 +873,7 @@ mod tests {
             uri.into(),
             cancellation_token,
             Duration::from_mins(1),
+            Config::default(),
         ));
         yield_now().await; // Give the server a chance to bind to the socket.
 
