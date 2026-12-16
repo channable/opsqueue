@@ -19,6 +19,16 @@ fn default_max_submissions_returned() -> MaxSubmissions {
         .expect("Valid MaxSubmissions default")
 }
 
+fn parse_nonzero_duration(value: &str) -> Result<humantime::Duration, String> {
+    let duration = value
+        .parse::<humantime::Duration>()
+        .map_err(|error| error.to_string())?;
+    if duration.as_secs() == 0 && duration.subsec_nanos() == 0 {
+        return Err("duration must be greater than zero".to_owned());
+    }
+    Ok(duration)
+}
+
 /// Making big work horizontally scalable.
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -93,6 +103,13 @@ pub struct Config {
     #[arg(long, default_value_t = 3)]
     pub max_missable_heartbeats: usize,
 
+    /// Maximum time a consumer waits for work before explicitly checking again.
+    ///
+    /// Consumers generally get work as it becomes available, but due to e.g. a bug they might
+    /// miss these notifications. So for robustness we check at least on this interval.
+    #[arg(long, value_parser = parse_nonzero_duration, default_value = "10 seconds")]
+    pub consumer_fallback_poll_interval: humantime::Duration,
+
     /// Maximum number of times a chunk is retried before permanently failing
     /// the full submission the chunk is a part of.
     #[arg(long, default_value_t = 10)]
@@ -119,6 +136,8 @@ impl Default for Config {
         let heartbeat_interval =
             humantime::Duration::from_str("10 seconds").expect("valid humantime");
         let max_missable_heartbeats = 3;
+        let consumer_fallback_poll_interval =
+            humantime::Duration::from_str("10 seconds").expect("valid humantime");
         let max_chunk_retries = 10;
         let max_submission_age = humantime::Duration::from_str("1 hour").expect("valid humantime");
         let max_submissions_returned = default_max_submissions_returned();
@@ -130,6 +149,7 @@ impl Default for Config {
             max_read_pool_size,
             heartbeat_interval,
             max_missable_heartbeats,
+            consumer_fallback_poll_interval,
             max_chunk_retries,
             max_submission_age,
             max_submissions_returned,
