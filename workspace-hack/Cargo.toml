@@ -16,7 +16,7 @@ publish = false
 ### BEGIN HAKARI SECTION
 [dependencies]
 anyhow = { version = "1" }
-base64 = { version = "0.22" }
+base64 = { version = "0.23" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crossbeam-utils = { version = "0.8" }
 digest = { version = "0.11", features = ["alloc", "oid"] }
@@ -59,7 +59,7 @@ zerocopy = { version = "0.8", default-features = false, features = ["derive", "s
 
 [build-dependencies]
 anyhow = { version = "1" }
-base64 = { version = "0.22" }
+base64 = { version = "0.23" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crossbeam-utils = { version = "0.8" }
 digest = { version = "0.11", features = ["alloc", "oid"] }
