@@ -20,7 +20,7 @@ version = "0.47.0"
 anyhow = { version = "1.0.102", default-features = false }
 arc-swap = { version = "1.9.1", default-features = false }
 axum = { version = "0.8.9", default-features = false, features = ["ws", "macros"] }
-axum-prometheus = { version = "0.10.0", default-features = false, features = ["prometheus"] }
+axum-prometheus = { version = "0.11.0", default-features = false, features = ["prometheus"] }
 backon = { version = "1.3.0", default-features = false, features = ["tokio-sleep"] }
 chrono = { version = "0.4.44", default-features = false, features = ["serde"] }
 ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
@@ -30,7 +30,7 @@ either = { version = "1.13.0", default-features = false }
 futures = { version = "0.3.32", default-features = false }
 http = { version = "1.4.0", default-features = false }
 humantime = { version = "2.1.0", default-features = false }
-itertools = { version = "0.15.0", default-features = false }
+itertools = { version = "0.16.0", default-features = false }
 libsqlite3-sys = { version = "0.40.0", default-features = false }
 moka = { version = "0.12.15", default-features = false, features = ["sync"] }
 moro-local = { version = "0.4.0", default-features = false }
